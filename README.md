@@ -1,3 +1,44 @@
+# 🛡️ 台灣天氣 GIS 儀表板 — 資安審查與弱點分析 (`hw3-security-lab`)
+
+> **作業分支說明**：本分支僅用於資安靜態審查與防禦性驗證實作，**未修改任何原有網頁主程式（`app/`、`components/`、`lib/`、`streamlit_app.py`、`scripts/`）與正式資料庫**，亦未更動原專案儲存庫（`0921_Weather`）之 `main` 分支。
+
+---
+
+## 🔍 網站資安漏洞審查結果總覽
+
+經靜態原始碼與系統架構審查（SAST / Architecture Review），共識別以下弱點與防禦建議（詳細技術分析與修補方式請見 [lab-notes/vulnerability_report.md](lab-notes/vulnerability_report.md)）：
+
+| 編號 | 弱點 / 風險名稱 | 嚴重度 | 影響位置 | 風險說明與防禦方向 |
+| :--- | :--- | :---: | :--- | :--- |
+| **VULN-01** | 地圖 Tooltip / Popup 未跳脫 HTML（DOM XSS 風險） | **High** | `components/TaiwanMap.tsx` (L103–152)<br>`streamlit_app.py` (L312–345) | 直接將縣市名稱與天氣描述字串拼接為 HTML 交由 Leaflet / Folium 渲染；若上游 API、資料庫快取或 GeoJSON 遭竄改將導致 DOM XSS。建議對動態內容執行 HTML Escaping 或改用 DOM `textContent`。 |
+| **VULN-02** | PostgreSQL 連線關閉 TLS 憑證驗證 | **High** | `lib/database.ts` (L29–38) | 設定 `rejectUnauthorized: false`，且以 `DATABASE_URL.includes("localhost")` 子字串判斷是否停用 SSL，存在中間人攻擊（MitM）風險。建議改用 `URL` 嚴格檢查主機名稱並啟用憑證驗證。 |
+| **VULN-03** | API 缺少 `city` 白名單與真實日期驗證 | **Medium** | `app/api/weather/route.ts` (L12, L58–71, L116, L132) | 僅檢查 `YYYY-MM-DD` 正則與 `city` 非空，未驗證真實曆法日期（如 `2026-02-30`），且未比對 22 縣市白名單或限制長度，無效查詢可繞過快取觸發 DB 查詢並反射於錯誤訊息。 |
+| **VULN-04** | 缺少 HTTP 安全標頭與 CSP | **Medium** | `next.config.ts` (L1–7)<br>`app/layout.tsx` | 應用程式層未設定 `Content-Security-Policy`、`X-Frame-Options`、`X-Content-Type-Options`、`Referrer-Policy` 與 `Strict-Transport-Security`。 |
+| **VULN-05** | 公開 API 缺少速率限制與分散式快取 | **Medium** | `app/api/weather/route.ts` (L15–108)<br>`lib/database.ts` (L34) | `cwaCache` 僅為單一 Serverless instance 記憶體快取，無 IP 速率限制與 CDN `Cache-Control` 標頭，高並發下可能消耗 CWA API 配額與 DB 連線池（`max: 5`）。 |
+| **VULN-06** | 錯誤日誌未遮罩憑證與 URL 傳遞 API Key | **Low–Medium** | `lib/cwa.ts` (L294, L314, L318)<br>`app/api/weather/route.ts` (L105)<br>`scripts/inspect-cwa.mjs` (L21) | 將 `CWA_API_KEY` 置於 URL Query String，且部分 `console.warn` 直接輸出 `(err as Error).message` 未遮罩 `Authorization=` 參數。 |
+| **VULN-07** | RLS 驗證腳本優先採用高權限金鑰 | **Low–Medium** | `scripts/verify_rls.py` (L13, L54–55) | 腳本原意為驗證匿名存取是否被 RLS 阻擋，但程式優先讀取可繞過 RLS 的 `SUPABASE_SERVICE_ROLE_KEY`，可能導致測試結果失真。 |
+| **VULN-08** | 程式碼與環境衛生項目 | **Info / Low** | `components/TemperatureCards.tsx` (L1)<br>`data.db` | 第 1 行誤植 `"useContent";`（應為 `"use client";`）；根目錄符號連結 `data.db` 指向無效路徑 `(hw)L03_weather/data/weather.db`。 |
+
+> ✅ **已確認之正面安全機制**：`lib/database.ts` 中所有 PostgreSQL（`$1`）與 SQLite（`?`）查詢皆已採用參數化查詢，**無 SQL Injection 漏洞**；`scripts/init_supabase.sql` 亦已啟用 Row Level Security (RLS) 並移除所有公開匿名 policy。
+
+---
+
+## 📦 作業產出檔案與測試驗證
+
+- **完整資安審查報告**：[lab-notes/vulnerability_report.md](lab-notes/vulnerability_report.md)
+- **獨立防禦性驗證模組**：[security_lab/validator.py](security_lab/validator.py)（實作 22 縣市白名單、曆法日期驗證、HTML XSS 跳脫、PostgreSQL DSN TLS 驗證、錯誤日誌憑證遮罩）
+- **單元測試套件**：[security_lab/test_validator.py](security_lab/test_validator.py)
+
+執行單元測試驗證（共 10 項測試全數通過）：
+```bash
+python3 -m unittest -v security_lab.test_validator
+```
+
+---
+
+<details>
+<summary>📄 原專案說明文件（0921_Weather，未修改原始程式碼）</summary>
+
 # 🌤️ 台灣天氣預報 GIS 儀表板 (Taiwan Weather Forecast)
 
 > **AI 創新微課程實作專案**：從中央氣象署 (CWA) 開放資料、JSON 解析、Pandas 資料清理、SQLite 資料庫設計，到 Streamlit 與 Next.js 互動式天氣預報 GIS 儀表板。
@@ -144,3 +185,5 @@ ORDER BY dataDate ASC;
 - **課程**：AI 創新微課程 Taiwan Weather Forecast
 - **指導**：煥哥（AI × Coding 實作流程）
 - **氣象資料來源**：[交通部中央氣象署開放資料平台 (CWA Open Data)](https://opendata.cwa.gov.tw/)
+
+</details>

@@ -26,8 +26,9 @@
 ## 📦 作業產出檔案與測試驗證
 
 - **完整資安審查報告**：[lab-notes/vulnerability_report.md](lab-notes/vulnerability_report.md)
+- **獨立安全修補版網頁（Next.js）**：[patched-web/](patched-web/)（詳見 [patched-web/README.md](patched-web/README.md)，預設運行於 `http://localhost:3001`，完全不更動原網頁與原資料庫）
 - **獨立防禦性驗證模組**：[security_lab/validator.py](security_lab/validator.py)（實作 22 縣市白名單、曆法日期驗證、HTML XSS 跳脫、PostgreSQL DSN TLS 驗證、錯誤日誌憑證遮罩）
-- **單元測試套件**：[security_lab/test_validator.py](security_lab/test_validator.py)
+- **單元測試套件**：[security_lab/test_validator.py](security_lab/test_validator.py) 與 [patched-web/tests/security.test.ts](patched-web/tests/security.test.ts)
 
 執行單元測試驗證（共 10 項測試全數通過）：
 ```bash
